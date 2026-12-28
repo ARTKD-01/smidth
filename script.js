@@ -169,12 +169,21 @@ function upsertMemberRecord(user) {
   if (!user?.id) return;
   const id = String(user.id);
   const displayName = user.global_name || user.username || `User ${id}`;
+  db.members = Array.isArray(db.members) ? db.members : [];
   const existing = db.members.find((m) => String(m.id) === id);
   if (existing) {
     existing.username = displayName;
     existing.avatar = user.avatar || existing.avatar || '';
+    existing.lastLoginAt = new Date().toISOString();
   } else {
-    db.members.push({ id, username: displayName, avatar: user.avatar || '', roleId: '' });
+    db.members.unshift({
+      id,
+      username: displayName,
+      avatar: user.avatar || '',
+      roleId: '',
+      joinedAt: new Date().toISOString(),
+      lastLoginAt: new Date().toISOString()
+    });
   }
   localStorage.setItem(STORAGE_KEYS.db, JSON.stringify(db));
 
@@ -184,14 +193,24 @@ function upsertMemberRecord(user) {
     username: displayName,
     avatar: user.avatar || ''
   })
-    .then(async (res) => {
+    .then((res) => {
       if (!res?.ok || !res.data) return;
+      if (Array.isArray(res.data.members)) {
+        const byId = new Map(db.members.map((m) => [String(m.id), m]));
+        for (const remote of res.data.members) {
+          if (!remote?.id) continue;
+          const rid = String(remote.id);
+          byId.set(rid, { ...(byId.get(rid) || {}), ...remote, id: rid });
+        }
+        db.members = Array.from(byId.values());
+      }
       const total = res.data.totalMembers ?? res.data.membersCount;
       if (total !== undefined && total !== null) {
         db.settings.stats.members = String(total);
-        localStorage.setItem(STORAGE_KEYS.db, JSON.stringify(db));
-        renderStatsCards({ animate: false });
       }
+      localStorage.setItem(STORAGE_KEYS.db, JSON.stringify(db));
+      renderStatsCards({ animate: false });
+      renderAdminMembers();
     })
     .catch(() => {});
 }
@@ -377,7 +396,7 @@ function applyDiscordUser(user, { animateStats = false, notifyOnFail = false } =
     if (rfDiscord && !rfDiscord.value) rfDiscord.value = user.username;
     if (cfg.adminIds.includes(String(user.id))) { sessionStorage.setItem(STORAGE_KEYS.adminSession, 'true'); syncAdminUI(); }
   }
-  syncProfilePopover(user); renderRoleFormGate(); renderMemberChat(); renderAdminMembers();
+  syncProfilePopover(user); renderRoleFormGate(); renderMemberChat(); renderAdminMembers(); renderStatsCards({ animate: animateStats });
   syncDiscordWidgetStats({ animate: animateStats, notifyOnFail });
 }
 
@@ -611,6 +630,7 @@ function switchTab(tab) {
   document.querySelectorAll('.mobile-nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.mobileTab === tab));
   tabPanels.forEach((p) => p.classList.toggle('active', p.id === `tab-${tab}`));
   if (tab === 'admin' && isAdmin()) {
+    renderAdminMembers();
     const targetUid = activeAdminChatUserId || Object.keys(db.chats || {})[0] || '';
     if (targetUid) { activeAdminChatUserId = targetUid; if (markThreadReadByAdmin(targetUid)) { localStorage.setItem(STORAGE_KEYS.db, JSON.stringify(db)); renderChatBadges(); renderMemberChat(); renderAdminChats(); } }
   }
@@ -710,11 +730,12 @@ function renderAdminDiscord() {
 
 function renderAdminMembers() {
   const listEl = document.getElementById('adminMembersList'); if (!listEl) return;
-  document.getElementById('memberCountBadge').textContent = db.members.length;
-  listEl.innerHTML = db.members.map((m) => {
+  const badge = document.getElementById('memberCountBadge');
+  if (badge) badge.textContent = getDisplayMemberCount();
+  listEl.innerHTML = (db.members || []).map((m) => {
     const role = getRoleById(m.roleId); const isLocked = hasConfirmedSubmission(m.id);
     const roleOptions = [`<option value="">-- ยังไม่มียศ --</option>`].concat((db.roles || []).map((r) => `<option value="${escapeHtml(r.id)}" ${String(r.id) === String(m.roleId) ? 'selected' : ''}>${escapeHtml(r.name)}</option>`)).join('');
-    return `<div class="admin-row"><div><strong>${escapeHtml(m.username || m.id)}</strong> <code>${escapeHtml(m.id)}</code> <span class="status-pill ${role ? 'status-confirmed' : 'status-pending'}">${role ? `รับยศแล้ว: ${escapeHtml(role.name)}` : 'ยังไม่รับยศ'}</span> <span class="status-pill ${isLocked ? 'status-cancelled' : 'status-confirmed'}">${isLocked ? 'ล็อกฟอร์มแล้ว' : 'กรอกฟอร์มได้'}</span></div><div class="admin-row-actions"><select class="role-assign-select" onchange="assignMemberRole('${escapeHtml(m.id)}', this.value)">${roleOptions}</select>${isLocked ? `<button class="btn btn-secondary btn-sm" onclick="unlockMemberForm('${escapeHtml(m.id)}')">ปลดล็อกให้กรอกใหม่</button>` : ''}</div></div>`;
+    return `<div class="admin-row"><div class="member-info"><strong>${escapeHtml(m.username || m.id)}</strong> <code>${escapeHtml(m.id)}</code> <span class="status-pill ${role ? 'status-confirmed' : 'status-pending'}">${role ? `รับยศแล้ว: ${escapeHtml(role.name)}` : 'ยังไม่รับยศ'}</span> <span class="status-pill ${isLocked ? 'status-cancelled' : 'status-confirmed'}">${isLocked ? 'ล็อกฟอร์มแล้ว' : 'กรอกฟอร์มได้'}</span></div><div class="admin-row-actions"><select class="role-assign-select" onchange="assignMemberRole('${escapeHtml(m.id)}', this.value)">${roleOptions}</select>${isLocked ? `<button class="btn btn-secondary btn-sm" onclick="unlockMemberForm('${escapeHtml(m.id)}')">ปลดล็อกให้กรอกใหม่</button>` : ''}</div></div>`;
   }).join('') || '<p class="shop-desc">ยังไม่มีสมาชิกที่เข้าสู่ระบบ</p>';
 }
 
@@ -828,6 +849,7 @@ document.getElementById('roleRequestForm').addEventListener('submit', (e) => {
 document.querySelectorAll('.subtab-btn').forEach((btn) => btn.addEventListener('click', () => {
   document.querySelectorAll('.subtab-btn').forEach((b) => b.classList.remove('active')); document.querySelectorAll('.admin-panel').forEach((p) => p.classList.remove('active'));
   btn.classList.add('active'); const subtab = btn.dataset.subtab; document.getElementById(`subtab-${subtab}`).classList.add('active');
+  if (subtab === 'members' && isAdmin()) renderAdminMembers();
   if (subtab === 'chats' && isAdmin()) { const uid = activeAdminChatUserId || Object.keys(db.chats || {})[0] || ''; if (uid) { activeAdminChatUserId = uid; if (markThreadReadByAdmin(uid)) saveDb(); } }
 }));
 document.getElementById('exportJsonBtn').addEventListener('click', () => { const blob = new Blob([JSON.stringify(db, null, 2)], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'looney-school-backup.json'; a.click(); showToast('ดาวน์โหลดไฟล์สำรอง JSON แล้ว'); });
