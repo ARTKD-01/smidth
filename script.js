@@ -176,8 +176,24 @@ function upsertMemberRecord(user) {
   } else {
     db.members.push({ id, username: displayName, avatar: user.avatar || '', roleId: '' });
   }
-  db.settings.stats.members = String(db.members.length);
   localStorage.setItem(STORAGE_KEYS.db, JSON.stringify(db));
+
+  callBotEndpoint({
+    action: 'member_login',
+    userId: id,
+    username: displayName,
+    avatar: user.avatar || ''
+  })
+    .then(async (res) => {
+      if (!res?.ok || !res.data) return;
+      const total = res.data.totalMembers ?? res.data.membersCount;
+      if (total !== undefined && total !== null) {
+        db.settings.stats.members = String(total);
+        localStorage.setItem(STORAGE_KEYS.db, JSON.stringify(db));
+        renderStatsCards({ animate: false });
+      }
+    })
+    .catch(() => {});
 }
 
 function isUserInTargetGuild() {
@@ -408,7 +424,12 @@ async function callBotEndpoint(payload) {
   if (!endpoint) return { ok: false, reason: 'not_configured' };
   const headers = { 'Content-Type': 'application/json' };
   if (cfg.roleSyncSecret) headers.Authorization = `Bearer ${cfg.roleSyncSecret}`;
-  try { const res = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(payload) }); return { ok: res.ok, status: res.status }; } catch { return { ok: false, reason: 'network' }; }
+  try {
+    const res = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(payload) });
+    let data = null;
+    try { data = await res.json(); } catch {}
+    return { ok: res.ok, status: res.status, data };
+  } catch { return { ok: false, reason: 'network' }; }
 }
 
 function dataUrlToFile(dataUrl, filename = 'announcement.png') {
@@ -547,9 +568,19 @@ function animateStatValue(el, targetText) {
   requestAnimationFrame(step);
 }
 
+function getDisplayMemberCount() {
+  const stats = db.settings.stats || {};
+  const localCount = Array.isArray(db.members) ? db.members.length : 0;
+  const manualNum = Number(String(stats.members ?? '0').replace(/[^\d.-]/g, ''));
+  if (!Number.isNaN(manualNum) && manualNum > localCount) {
+    return String(manualNum);
+  }
+  return String(localCount);
+}
+
 function renderStatsCards({ animate = false } = {}) {
   const stats = db.settings.stats || {};
-  const memberCount = Array.isArray(db.members) && db.members.length > 0 ? String(db.members.length) : String(stats.members ?? '0');
+  const memberCount = getDisplayMemberCount();
   const onlineVal = String(stats.online ?? '0');
   const items = [['statMembers', 'สมาชิกทั้งหมด', memberCount], ['statOnline', 'ออนไลน์ขณะนี้', onlineVal]];
   document.getElementById('statsGrid').innerHTML = items.map(([id, label, val]) => `<div class="stat-card glass-card spotlight"><div id="${id}" class="stat-value">${escapeHtml(animate ? '0' : val)}</div><div class="stat-label">${label}</div></div>`).join('');
@@ -696,7 +727,7 @@ function renderAdmin() {
   const { settings, announcements, submissions } = db;
   document.getElementById('cfgBrandName').value = settings.brandName; document.getElementById('cfgInviteLink').value = settings.inviteLink;
   document.getElementById('cfgBadge').value = settings.badge; document.getElementById('cfgSubtitle').value = settings.subtitle;
-  document.getElementById('cfgStatMembers').value = String(db.members.length || settings.stats.members); document.getElementById('cfgStatOnline').value = settings.stats.online;
+  document.getElementById('cfgStatMembers').value = getDisplayMemberCount(); document.getElementById('cfgStatOnline').value = settings.stats.online;
   document.getElementById('cfgQueueCapacity').value = settings.queueCapacity || 20; document.getElementById('cfgDiscordGuildId').value = settings.stats.guildId || '';
   document.getElementById('appCountBadge').textContent = submissions.filter((a) => a.status === 'pending').length;
 
