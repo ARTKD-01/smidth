@@ -18,7 +18,7 @@ const DEFAULT_DB = {
   },
   discord: {
     enabled: true,
-    clientId: 'YOUR_CLIENT_ID',
+    clientId: '1587020247590764566',
     requireGuildForForm: true,
     webhookUrl: '',
     chatWebhookUrl: '',
