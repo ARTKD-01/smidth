@@ -1,4 +1,5 @@
 const ADMIN_PIN = '2569';
+const DEFAULT_DISCORD_CLIENT_ID = '1587020247590764566'; // แทนที่ด้วย Client ID จริง (ตัวเลข 15-22 หลัก)
 const STORAGE_KEYS = {
   db: 'looney_school_db_v3',
   media: 'looney_school_media_v1',
@@ -9,7 +10,7 @@ const STORAGE_KEYS = {
 
 const DEFAULT_DB = {
   settings: {
-    brandName: 'LOONEY SCHOOL',
+    brandName: 'SMID TH',
     inviteLink: 'discord.gg/looneyschool',
     badge: 'เปิดรับสมัครนักเรียนรุ่นใหม่แล้ว',
     subtitle: 'คอมมูนิตี้และโรงเรียนสุดอบอุ่น บรรยากาศสบายตา ระบบครบครัน พร้อมกิจกรรมใหม่ ๆ ทุกสัปดาห์',
@@ -18,7 +19,7 @@ const DEFAULT_DB = {
   },
   discord: {
     enabled: true,
-    clientId: '1587020247590764566',
+    clientId: DEFAULT_DISCORD_CLIENT_ID,
     requireGuildForForm: true,
     webhookUrl: '',
     chatWebhookUrl: '',
@@ -136,10 +137,6 @@ function saveDb() {
   renderAll();
 }
 
-function getDiscordConfig() {
-  return { ...structuredClone(DEFAULT_DB.discord), ...(db.discord || {}) };
-}
-
 function normalizeDiscordClientId(rawValue) {
   const cleaned = String(rawValue || '').trim();
   if (!cleaned) return '';
@@ -147,6 +144,14 @@ function normalizeDiscordClientId(rawValue) {
   if (fromUrl) return fromUrl[1];
   const digitsOnly = cleaned.replace(/^\[+|\]+$/g, '').trim();
   return /^\d{15,22}$/.test(digitsOnly) ? digitsOnly : '';
+}
+
+function getDiscordConfig() {
+  const merged = { ...structuredClone(DEFAULT_DB.discord), ...(db.discord || {}) };
+  const normalizedSaved = normalizeDiscordClientId(merged.clientId);
+  const normalizedDefault = normalizeDiscordClientId(DEFAULT_DISCORD_CLIENT_ID);
+  merged.clientId = normalizedSaved || normalizedDefault || '';
+  return merged;
 }
 
 function getRoleById(roleId) {
@@ -385,7 +390,7 @@ discordLoginBtn?.addEventListener('click', (e) => {
   const cfg = getDiscordConfig();
   if (!cfg.enabled) { showToast('ระบบเข้าสู่ระบบ Discord ถูกปิดใช้งานชั่วคราว'); return; }
   const authUrl = buildDiscordAuthUrl();
-  if (!authUrl) { showToast('Discord Client ID ไม่ถูกต้อง'); return; }
+  if (!authUrl) { showToast('ยังไม่ได้ใส่ Discord Client ID หรือรูปแบบไม่ถูกต้อง'); return; }
   window.location.assign(authUrl);
 });
 
@@ -422,7 +427,7 @@ function appendAnnouncementLog({ action, title, status, detail }) {
 async function notifyDiscordAnnouncement(announcement) {
   const cfg = getDiscordConfig(); const webhookUrl = (cfg.webhookUrl || '').trim();
   if (!cfg.webhookEnabled || !webhookUrl) { appendAnnouncementLog({ action: 'ข้าม Webhook ประกาศ', title: announcement.title, status: 'disabled', detail: 'ไม่ได้เปิดหรือไม่มี Webhook URL' }); localStorage.setItem(STORAGE_KEYS.db, JSON.stringify(db)); return { sent: false, reason: 'disabled' }; }
-  const embed = { title: `📢 ${announcement.title}`, description: announcement.desc, color: 0xe11d48, footer: { text: `${db.settings.brandName || 'LOONEY SCHOOL'} • ${announcement.date}` } };
+  const embed = { title: `📢 ${announcement.title}`, description: announcement.desc, color: 0xe11d48, footer: { text: `${db.settings.brandName || 'SMID TH'} • ${announcement.date}` } };
   try {
     let res;
     if (announcement.image && announcement.image.startsWith('data:')) {
@@ -446,7 +451,7 @@ async function notifyDiscordAnnouncement(announcement) {
 async function notifyDiscordChatToAdmin({ userId, username, text }) {
   const cfg = getDiscordConfig(); const webhookUrl = (cfg.chatWebhookUrl || cfg.webhookUrl || '').trim();
   if (!cfg.webhookEnabled || !webhookUrl) return;
-  try { await fetch(webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ embeds: [{ title: '💬 มีข้อความติดต่อแอดมินใหม่', description: text, color: 0xfde047, fields: [{ name: 'ผู้ส่ง', value: `${username} (ID: ${userId})`, inline: false }], footer: { text: db.settings.brandName || 'LOONEY SCHOOL' } }] }) }); } catch {}
+  try { await fetch(webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ embeds: [{ title: '💬 มีข้อความติดต่อแอดมินใหม่', description: text, color: 0xfde047, fields: [{ name: 'ผู้ส่ง', value: `${username} (ID: ${userId})`, inline: false }], footer: { text: db.settings.brandName || 'SMID TH' } }] }) }); } catch {}
 }
 
 function appendChatLog({ action, userId, username, senderRole, text }) {
@@ -661,7 +666,7 @@ function renderPublic() {
 
 function renderAdminDiscord() {
   const cfg = getDiscordConfig();
-  document.getElementById('cfgDiscordClientId').value = cfg.clientId === 'YOUR_CLIENT_ID' ? '' : cfg.clientId;
+  document.getElementById('cfgDiscordClientId').value = cfg.clientId;
   document.getElementById('cfgDiscordEnabled').value = String(cfg.enabled);
   document.getElementById('cfgAnnouncementWebhookUrl').value = cfg.webhookUrl || '';
   document.getElementById('cfgChatWebhookUrl').value = cfg.chatWebhookUrl || '';
@@ -751,9 +756,23 @@ const clearAnnouncementImagePicker = bindImagePicker({ inputId: 'announcementIma
 document.getElementById('generalSettingsForm').addEventListener('submit', (e) => { e.preventDefault(); if (!isAdmin()) return; db.settings = { ...db.settings, brandName: cfgBrandName.value.trim(), inviteLink: cfgInviteLink.value.trim(), badge: cfgBadge.value.trim(), subtitle: cfgSubtitle.value.trim(), queueCapacity: Math.max(1, Number(cfgQueueCapacity.value) || 20), stats: { ...db.settings.stats, members: cfgStatMembers.value.trim(), online: cfgStatOnline.value.trim() } }; saveDb(); showToast('บันทึกการตั้งค่าหลักแล้ว'); });
 document.getElementById('discordWidgetForm').addEventListener('submit', async (e) => { e.preventDefault(); if (!isAdmin()) return; db.settings.stats = { ...db.settings.stats, guildId: cfgDiscordGuildId.value.trim() }; saveDb(); await syncDiscordWidgetStats({ animate: true, notifyOnFail: true }); showToast('บันทึก Server ID และซิงก์สถิติแล้ว'); });
 document.getElementById('discordSettingsForm').addEventListener('submit', (e) => {
-  e.preventDefault(); if (!isAdmin()) return; const rawClientId = cfgDiscordClientId.value.trim(); const normalizedId = normalizeDiscordClientId(rawClientId);
-  db.discord = { ...getDiscordConfig(), clientId: normalizedId || 'YOUR_CLIENT_ID', enabled: cfgDiscordEnabled.value === 'true', webhookUrl: cfgAnnouncementWebhookUrl.value.trim(), chatWebhookUrl: cfgChatWebhookUrl.value.trim(), roleSyncEndpoint: cfgRoleSyncEndpoint.value.trim(), roleSyncSecret: cfgRoleSyncSecret.value.trim(), webhookEnabled: cfgAnnouncementWebhookEnabled.checked, requireGuildForForm: cfgRequireGuildForForm.checked };
-  saveDb(); showToast(rawClientId && !normalizedId ? 'บันทึกแล้ว แต่ Client ID ต้องเป็นตัวเลข 15-22 หลักเท่านั้น' : 'บันทึกการตั้งค่า Discord แล้ว');
+  e.preventDefault(); if (!isAdmin()) return;
+  const rawClientId = cfgDiscordClientId.value.trim();
+  const normalizedId = normalizeDiscordClientId(rawClientId);
+  const fallbackId = normalizeDiscordClientId(DEFAULT_DISCORD_CLIENT_ID);
+  db.discord = {
+    ...getDiscordConfig(),
+    clientId: normalizedId || fallbackId || '',
+    enabled: cfgDiscordEnabled.value === 'true',
+    webhookUrl: cfgAnnouncementWebhookUrl.value.trim(),
+    chatWebhookUrl: cfgChatWebhookUrl.value.trim(),
+    roleSyncEndpoint: cfgRoleSyncEndpoint.value.trim(),
+    roleSyncSecret: cfgRoleSyncSecret.value.trim(),
+    webhookEnabled: cfgAnnouncementWebhookEnabled.checked,
+    requireGuildForForm: cfgRequireGuildForForm.checked
+  };
+  saveDb();
+  showToast(rawClientId && !normalizedId ? 'บันทึกแล้ว แต่ Client ID ต้องเป็นตัวเลข 15-22 หลักเท่านั้น' : 'บันทึกการตั้งค่า Discord แล้ว');
 });
 document.getElementById('addAdminIdForm').addEventListener('submit', (e) => { e.preventDefault(); if (!isAdmin()) return; const id = adminDiscordIdInput.value.trim(); if (!id) return; const cfg = getDiscordConfig(); if (!cfg.adminIds.includes(id)) { cfg.adminIds.push(id); db.discord = cfg; saveDb(); showToast('เพิ่ม Discord ID แอดมินแล้ว'); } e.target.reset(); });
 
